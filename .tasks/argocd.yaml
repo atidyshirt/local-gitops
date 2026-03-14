@@ -1,0 +1,85 @@
+version: '3'
+
+includes:
+  cli: ./cli.yaml
+vars:
+  INT_REGISTRY: registry.localhost
+  PATH_ERROR: is not installed or correctly configured in PATH.
+
+silent: true
+
+tasks:
+  default:
+    cmds:
+    - task: install
+    - task: password
+    ignore_error: true
+
+  secret:
+    cmds:
+    - |
+      kubectl apply -f - << EOF
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: private-repo-creds
+        labels:
+          argocd.argoproj.io/secret-type: repo-creds
+      stringData:
+        type: git
+        url: {{.GIT_URI}}
+        password: $GH_PASS
+        username: $GH_USER
+      EOF
+    ignore_error: true
+
+  repo:
+    cmds:
+    - |
+      kubectl apply -f - << EOF
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: main-repository
+        namespace: argocd
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      stringData:
+        type: git
+        url: https://github.com/gruberdev/local-gitops
+      EOF
+    ignore_error: true
+
+  install:
+    desc: Installs ArgoCD resources manually on the local cluster
+    dir: apps/argocd
+    preconditions:
+    - sh: 'which kustomize'
+      msg: 'kustomize {{.PATH_ERROR}}'
+    - sh: 'which kubectl'
+      msg: 'kubectl {{.PATH_ERROR}}'
+    cmds:
+    - kubectl create namespace argocd
+    - kustomize build | kubectl apply -f -
+    - sleep 10
+    - kustomize build | kubectl apply -f -
+    - kubectl wait deploy/argocd-server -n argocd --for condition=available --timeout=600s
+    - echo ""
+    - task: repo
+    ignore_error: true
+
+  rm:
+    dir: apps/argocd
+    cmds:
+    - kustomize build | kubectl delete -f -
+    ignore_error: true
+
+  bridge: kubectl port-forward -n argocd svc/argocd-server 8080:80
+
+  password:
+    cmds:
+    - task: cli:highlight_normal
+    - echo -e "\nYour ArgoCD Admin user password is "
+    - kubectl config set-context --current --namespace=argocd --cluster=k3d-demo
+    - kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d; echo
+    ignore_error: true
